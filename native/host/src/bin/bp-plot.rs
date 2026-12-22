@@ -26,11 +26,22 @@
 #[path = "../kicad/solidread.rs"] mod solidread;
 #[path = "../kicad/stepglb.rs"] mod stepglb;
 use std::io::Write;
+fn info_args(a: &[String]) -> Option<(&str, &str, &str)> {
+    match (a.get(1), a.get(2), a.get(3)) {
+        (Some(file), Some(sig), Some(idx)) => Some((file.as_str(), sig.as_str(), idx.as_str())),
+        _ => None,
+    }
+}
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let (Some(k), Some(file)) = (a.first(), a.get(1)) else { eprintln!("bp-plot KIND FILE [INFOS]"); std::process::exit(64) };
     if k == "--tree" { let t = plotread::tree(file); println!("{}", plotread::tree_json(&t)); return }
-    if k == "--info" { let t = std::fs::read_to_string(file).unwrap_or_default(); println!("{}", plotgen::info_find(&t, a[2].parse().unwrap_or(0), a[3].parse().unwrap_or(0))); return }
+    if k == "--info" {
+        let Some((file, sig, idx)) = info_args(&a) else { eprintln!("bp-plot --info FILE SIG IDX"); std::process::exit(64) };
+        let t = std::fs::read_to_string(file).unwrap_or_default();
+        println!("{}", plotgen::info_find(&t, sig.parse().unwrap_or(0), idx.parse().unwrap_or(0)));
+        return;
+    }
     let tools = || stepglb::machine(std::path::Path::new(&std::env::var("BACKPLANE_HOME").unwrap_or_default()));
     if k == "--render" {
         let ms: Vec<&str> = a[1..].iter().map(String::as_str).collect();
@@ -49,7 +60,8 @@ fn main() {
         let mut f = vec![if so.faces.is_empty() { 0xa3 } else { 0xa4 }]; text(&mut f, "key"); text(&mut f, "2|bench"); text(&mut f, "n"); f.push(0x1a); f.extend(so.n.to_be_bytes());
         text(&mut f, "mesh"); f.push(0x5a); f.extend((so.d.len() as u32).to_be_bytes()); f.extend(&so.d);
         if !so.faces.is_empty() { text(&mut f, "faces"); f.push(0x5a); f.extend((so.faces.len() as u32).to_be_bytes()); f.extend(&so.faces); }
-        std::fs::write(out, f).unwrap(); println!("{} triangles", so.n);
+        if let Err(e) = std::fs::write(out, f) { eprintln!("{e}"); std::process::exit(3) }
+        println!("{} triangles", so.n);
         return
     }
     let kind: u32 = k.parse().unwrap_or(0);
@@ -68,5 +80,22 @@ fn main() {
         }
         plotgen::Read::Half => std::process::exit(2),
         plotgen::Read::Fail(m) => { eprintln!("{m}"); std::process::exit(3) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::info_args;
+
+    #[test]
+    fn info_args_requires_file_sig_and_idx() {
+        let s = |xs: &[&str]| xs.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert_eq!(info_args(&s(&["--info"])), None);
+        assert_eq!(info_args(&s(&["--info", "plot.infos"])), None);
+        assert_eq!(info_args(&s(&["--info", "plot.infos", "42"])), None);
+        assert_eq!(
+            info_args(&s(&["--info", "plot.infos", "42", "7"])),
+            Some(("plot.infos", "42", "7"))
+        );
     }
 }
