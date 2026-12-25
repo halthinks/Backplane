@@ -84,9 +84,11 @@ jobs:
       - name: the runtime, from the fork's macOS CI run
         env:
           GH_TOKEN: ${{ github.token }}
+          KICAD_RUN: ${{ inputs.kicad_run }}
         run: |
           set -eu; mkdir -p "$RUNNER_TEMP/k"
-          gh run download ${{ inputs.kicad_run }} -R BackplaneWorks/Backplane_KiCad -n backplane-kicad-macos-native -D "$RUNNER_TEMP/k"
+          case "$KICAD_RUN" in ''|*[!0-9]*) echo "::error::Invalid kicad_run ID" >&2; exit 1 ;; esac
+          gh run download "$KICAD_RUN" -R BackplaneWorks/Backplane_KiCad -n backplane-kicad-macos-native -D "$RUNNER_TEMP/k"
           cd "$RUNNER_TEMP/k"; tar xzf backplane-kicad-darwin-arm64-*[0-9].tar.gz
           R=$(ls -d "$RUNNER_TEMP"/k/backplane-kicad-darwin-arm64-*/ | head -1); echo "RT=${R%/}" >> "$GITHUB_ENV"
           python3 -c "import json,sys;m=json.load(open(sys.argv[1]));print(m['version'],len(m['capabilities']),'capabilities')" "$R/manifest.json"; ls "$R/bin"
@@ -94,6 +96,7 @@ jobs:
         if: inputs.mac_mode == 'update' && inputs.update_from != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATE_FROM: ${{ inputs.update_from }}
         run: |
           set -eu; mkdir -p "$RUNNER_TEMP/feed" "$RUNNER_TEMP/from"
           A=$(cd "$RUNNER_TEMP/k" && ls backplane-kicad-darwin-arm64-*[0-9].tar.gz | head -1); cp "$RUNNER_TEMP/k/$A" "$RUNNER_TEMP/feed/"
@@ -105,7 +108,8 @@ jobs:
           line = f'pub const MAC: Package = Package {{ platform: "darwin-arm64", version: "{ver}", release: "backplane-kicad-v{ver}", asset: "{asset}", sha256: "{sha}", format: "tar.gz", cli: "bin/kicad-cli", size: {size} }};'
           s2 = re.sub(r'^pub const MAC: Package = .*$', lambda m: line, s, count=1, flags=re.M); assert s2 != s; open(p, 'w').write(s2); print('this run pins', ver, sha[:12], size)
           PY
-          gh release download ${{ inputs.update_from }} -R BackplaneWorks/Backplane_KiCad -p 'backplane-kicad-darwin-arm64-*.tar.gz' -D "$RUNNER_TEMP/from"
+          [[ "$UPDATE_FROM" =~ ^backplane-kicad-v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || { echo "::error::Invalid update_from tag" >&2; exit 1; }
+          gh release download "$UPDATE_FROM" -R BackplaneWorks/Backplane_KiCad -p 'backplane-kicad-darwin-arm64-*.tar.gz' -D "$RUNNER_TEMP/from"
           (cd "$RUNNER_TEMP/from" && tar xzf backplane-kicad-darwin-arm64-*.tar.gz)
           F=$(ls -d "$RUNNER_TEMP"/from/backplane-kicad-darwin-arm64-*/ | head -1); echo "RT=${F%/}" >> "$GITHUB_ENV"
           (cd "$RUNNER_TEMP/feed" && nohup python3 -m http.server 8123 --bind 127.0.0.1 > "$RUNNER_TEMP/feed.log" 2>&1 &)
@@ -122,10 +126,17 @@ jobs:
         env:
           MAC_MODE: ${{ inputs.mac_mode }}
           BS_PROBE: ${{ inputs.bs_probe }}
+          PANE_ENV: ${{ inputs.pane_env }}
         run: |
-          set -o pipefail; mkdir -p out
+          set -euo pipefail; mkdir -p out
           python -m pip install --quiet pyobjc-framework-Quartz pyobjc-framework-Cocoa
-          for kv in ${{ inputs.pane_env }}; do export "$kv"; done
+          for kv in ${PANE_ENV:-}; do
+            if [[ "$kv" =~ ^(FRONT_REPS=[0-9]+|ZTRACE=[01]|BACKPLANE_DEBUG=[01]|BS_DEBUG=[01])$ ]]; then
+              export "$kv"
+            else
+              echo "::error::Disallowed pane_env entry: $kv" >&2; exit 1
+            fi
+          done
           [ "$MAC_MODE" != front ] || export ZTRACE=1
           python test/kicad_embed/mac_pane_e2e.py "$PWD/native/gpui/target/release/backplane-gpui" "$PWD/native/host/target/release/backplane-hub" "$PWD/assets" "$RT" "$PWD/out/pane" 2>&1 | tee out/pane.txt
       - uses: actions/upload-artifact@v4
@@ -146,8 +157,12 @@ jobs:
         with: { node-version: 24 }
       - name: the release package, fetched and checked as the hub's install does
         if: inputs.kicad_via != 'driver'
+        env:
+          KICAD_TAG: ${{ inputs.kicad_tag }}
         run: |
-          set -eu; T=${{ inputs.kicad_tag }}; V=${T#backplane-kicad-v}; A=backplane-kicad-darwin-arm64-$V.tar.gz
+          set -eu
+          [[ "$KICAD_TAG" =~ ^backplane-kicad-v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || { echo "::error::Invalid kicad_tag" >&2; exit 1; }
+          T="$KICAD_TAG"; V="${T#backplane-kicad-v}"; A="backplane-kicad-darwin-arm64-$V.tar.gz"
           mkdir -p "$RUNNER_TEMP/k" out; cd "$RUNNER_TEMP/k"
           curl -fsSL -o "$A" "https://github.com/BackplaneWorks/Backplane_KiCad/releases/download/$T/$A"
           curl -fsSL -o SHA256SUMS "https://github.com/BackplaneWorks/Backplane_KiCad/releases/download/$T/SHA256SUMS"
@@ -236,7 +251,13 @@ jobs:
       - name: install the release archive with its own installer
         env:
           GH_TOKEN: ${{ github.token }}
-        run: test/e2e/mac-install-archive.sh ${{ inputs.archive_run }} ${{ inputs.archive_tag }}
+          ARCHIVE_RUN: ${{ inputs.archive_run }}
+          ARCHIVE_TAG: ${{ inputs.archive_tag }}
+        run: |
+          set -euo pipefail
+          case "$ARCHIVE_RUN" in ''|*[!0-9]*) echo "::error::Invalid archive_run ID" >&2; exit 1 ;; esac
+          [[ "$ARCHIVE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || { echo "::error::Invalid archive_tag" >&2; exit 1; }
+          test/e2e/mac-install-archive.sh "$ARCHIVE_RUN" "$ARCHIVE_TAG"
       - name: FreeCAD and KiCad
         run: |
           brew install --cask freecad || echo "FreeCAD did not install (a download error)"
@@ -267,7 +288,13 @@ jobs:
       - name: install the release archive with its own installer
         env:
           GH_TOKEN: ${{ github.token }}
-        run: test/e2e/mac-install-archive.sh ${{ inputs.archive_run }} ${{ inputs.archive_tag }}
+          ARCHIVE_RUN: ${{ inputs.archive_run }}
+          ARCHIVE_TAG: ${{ inputs.archive_tag }}
+        run: |
+          set -euo pipefail
+          case "$ARCHIVE_RUN" in ''|*[!0-9]*) echo "::error::Invalid archive_run ID" >&2; exit 1 ;; esac
+          [[ "$ARCHIVE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || { echo "::error::Invalid archive_tag" >&2; exit 1; }
+          test/e2e/mac-install-archive.sh "$ARCHIVE_RUN" "$ARCHIVE_TAG"
       - name: input and screenshot tools, FreeCAD
         run: |
           brew install cliclick
@@ -276,9 +303,10 @@ jobs:
       - name: client rows, from the installed archive
         run: |
           set -o pipefail; mkdir -p out
-          echo "installed build $(cat "$BUILD/COMMIT") (${{ inputs.archive_tag }}); browser helper: $(ls -l "$BUILD/backplane-browser" 2>&1)"
+          echo "installed build $(cat "$BUILD/COMMIT") ($ARCHIVE_TAG); browser helper: $(ls -l "$BUILD/backplane-browser" 2>&1)"
           BACKPLANE_BROWSER="$BUILD/backplane-browser" .venv/bin/python test/e2e/gpui-f-rows-mac.py "$BUILD/backplane-gpui" "$BUILD/backplane-hub" "$BUILD/assets" "$PWD/out/client" 3891 ${ROWS:-} 2>&1 | tee out/client-rows.txt
         env:
+          ARCHIVE_TAG: ${{ inputs.archive_tag }}
           ROWS: ${{ inputs.rows }}
           RELAY: ${{ contains(inputs.rows, 'F14X') && '1' || '' }}
       - uses: actions/upload-artifact@v4
@@ -294,11 +322,19 @@ jobs:
       - name: install the release archive with its own installer
         env:
           GH_TOKEN: ${{ github.token }}
-        run: test/e2e/mac-install-archive.sh ${{ inputs.archive_run }} ${{ inputs.archive_tag }}
+          ARCHIVE_RUN: ${{ inputs.archive_run }}
+          ARCHIVE_TAG: ${{ inputs.archive_tag }}
+        run: |
+          set -euo pipefail
+          case "$ARCHIVE_RUN" in ''|*[!0-9]*) echo "::error::Invalid archive_run ID" >&2; exit 1 ;; esac
+          [[ "$ARCHIVE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || { echo "::error::Invalid archive_tag" >&2; exit 1; }
+          test/e2e/mac-install-archive.sh "$ARCHIVE_RUN" "$ARCHIVE_TAG"
       - name: the Browser tab and the agent's browser tools
+        env:
+          ARCHIVE_TAG: ${{ inputs.archive_tag }}
         run: |
           set -o pipefail; mkdir -p out
-          echo "installed build $(cat "$BUILD/COMMIT") (${{ inputs.archive_tag }})"; ls "$BUILD"
+          echo "installed build $(cat "$BUILD/COMMIT") ($ARCHIVE_TAG)"; ls "$BUILD"
           python3 test/cef/agent_proof.py "$BUILD/backplane-gpui" "$BUILD/backplane-hub" "$BUILD/backplane-browser" "$BUILD/assets" "$PWD/out/browser" 2>&1 | tee out/browser.txt
       - uses: actions/upload-artifact@v4
         if: always()
@@ -319,6 +355,7 @@ jobs:
       - name: build the client with cef, its framework and helper apps
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVE_RUN: ${{ inputs.archive_run }}
         run: |
           command -v ninja >/dev/null || brew install ninja
           (cd native/gpui && cargo build --release --features cef)
@@ -326,7 +363,8 @@ jobs:
           fw=$(find native/gpui/target/release/build -path '*cef-dll-sys*' -type d -name 'Chromium Embedded Framework.framework' -prune | head -1)
           scripts/cef-runtime-files.sh "$(dirname "$fw")" dist macos
           scripts/cef-mac-helpers.sh dist native/gpui/target/release/backplane-cef-helper
-          gh run download ${{ inputs.archive_run }} -n archive-darwin-arm64 -D arc && tar -xzf arc/*.tar.gz -C arc
+          case "$ARCHIVE_RUN" in ''|*[!0-9]*) echo "::error::Invalid archive_run ID" >&2; exit 1 ;; esac
+          gh run download "$ARCHIVE_RUN" -n archive-darwin-arm64 -D arc && tar -xzf arc/*.tar.gz -C arc
           cp arc/backplane-hub arc/backplane-browser dist/; cp -r assets dist/assets; ls -l dist
       - name: the Browser tab and the agent's browser tools
         run: |
@@ -358,6 +396,7 @@ jobs:
       - name: build the hub and the client, take the browser helper from the archive
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVE_RUN: ${{ inputs.archive_run }}
         run: |
           export BACKPLANE_COMMIT=$(git rev-parse --short HEAD)
           (cd native/host && cargo build --release --bin backplane-hub --bin bp-sh) & a=$!
@@ -365,7 +404,8 @@ jobs:
           wait $a; ra=$?; wait $b; rb=$?; [ $ra = 0 ] && [ $rb = 0 ]
           mkdir -p dist; cp native/host/target/release/backplane-hub native/gpui/target/release/backplane-gpui dist/
           # the browser helper (tools/browser, a bun program) comes from the release archive: bun's download is not always reachable from a runner
-          gh run download ${{ inputs.archive_run }} -n archive-darwin-arm64 -D arc && tar -xzf arc/*.tar.gz -C arc && cp arc/backplane-browser dist/backplane-browser
+          case "$ARCHIVE_RUN" in ''|*[!0-9]*) echo "::error::Invalid archive_run ID" >&2; exit 1 ;; esac
+          gh run download "$ARCHIVE_RUN" -n archive-darwin-arm64 -D arc && tar -xzf arc/*.tar.gz -C arc && cp arc/backplane-browser dist/backplane-browser
           cp -r assets dist/assets; echo "$BACKPLANE_COMMIT" > dist/COMMIT; ls -l dist
       - name: input and screenshot tools, FreeCAD
         run: |
@@ -394,15 +434,22 @@ jobs:
       - name: install the release archive with its own installer
         env:
           GH_TOKEN: ${{ github.token }}
-        run: test/e2e/mac-install-archive.sh ${{ inputs.archive_run }} ${{ inputs.archive_tag }}
+          ARCHIVE_RUN: ${{ inputs.archive_run }}
+          ARCHIVE_TAG: ${{ inputs.archive_tag }}
+        run: |
+          set -euo pipefail
+          case "$ARCHIVE_RUN" in ''|*[!0-9]*) echo "::error::Invalid archive_run ID" >&2; exit 1 ;; esac
+          [[ "$ARCHIVE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || { echo "::error::Invalid archive_tag" >&2; exit 1; }
+          test/e2e/mac-install-archive.sh "$ARCHIVE_RUN" "$ARCHIVE_TAG"
       - name: pairing, hub and client on this runner
         env:
           PAIR_HOST: ${{ inputs.pairing_host }}
+          ARCHIVE_TAG: ${{ inputs.archive_tag }}
         run: |
           set -u; mkdir -p out; W="$PWD/pairwork"; mkdir -p "$W/agents"
           for n in claude codex grok muse opencode; do printf '#!/bin/sh\nexit 1\n' > "$W/agents/$n"; chmod +x "$W/agents/$n"; done
           export HUB="$BUILD/backplane-hub" AGENTS="$W/agents"
-          echo "installed build $(cat "$BUILD/COMMIT") (${{ inputs.archive_tag }})"
+          echo "installed build $(cat "$BUILD/COMMIT") ($ARCHIVE_TAG)"
           # a link that names a loopback address is refused for a hub that other machines would reach, so the hub listens on the runner's own interface address (still one machine: nothing crosses a network)
           IP=${PAIR_HOST:-$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo 127.0.0.1)}; echo "hub address $IP"
           sh test/e2e/pairing/mac-hub.sh start "$W/hub" 3900 "$IP"
