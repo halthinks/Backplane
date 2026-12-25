@@ -44,8 +44,15 @@ jobs:
         if: ${{ inputs.agy_probe || inputs.release }}
         env:
           GH_TOKEN: ${{ github.token }}
+          TARGET_ARCH: ${{ inputs.target }}
+          TARGET_REPO: ${{ github.repository }}
         run: |
-          mkdir arch && gh release download v0.15.0 --repo ${{ github.repository }} -p "*${{ inputs.target }}-native.tar.gz" -D arch
+          set -euo pipefail
+          case "$TARGET_ARCH" in
+            linux-x64|linux-arm64) ;;
+            *) echo "::error::Unsupported target: $TARGET_ARCH" >&2; exit 1 ;;
+          esac
+          mkdir arch && gh release download v0.15.0 --repo "$TARGET_REPO" -p "*${TARGET_ARCH}-native.tar.gz" -D arch
           ls -la arch
       - uses: actions/download-artifact@v4
         if: ${{ !inputs.agy_probe && !inputs.release }}
@@ -79,9 +86,24 @@ jobs:
           scripts/e2e-linux.sh --archive "$(ls arch/*.tar.gz | head -1)" --no-phone "$RUNNER_TEMP/e2e" 2>&1 | tee e2e.txt
       - name: in a container
         if: ${{ inputs.image }}
+        env:
+          CONTAINER_IMAGE: ${{ inputs.image }}
+          CONTAINER_MODE: ${{ inputs.agy_probe && 'agy' || inputs.probe_only && 'probe' || 'full' }}
         run: |
+          set -euo pipefail
+          case "$CONTAINER_IMAGE" in
+            ubuntu:22.04|ubuntu:24.04|ubuntu:26.04|ghcr.io/halthinks/*) ;;
+            *) echo "::error::Container image not in allowlist" >&2; exit 1 ;;
+          esac
+          [[ "$CONTAINER_IMAGE" =~ ^[A-Za-z0-9._/:@-]+$ ]] || {
+            echo "::error::Invalid container image reference" >&2; exit 1;
+          }
+          case "$CONTAINER_MODE" in
+            agy|probe|full) ;;
+            *) echo "::error::Invalid container mode" >&2; exit 1 ;;
+          esac
           mkdir -p "$RUNNER_TEMP/e2e"
-          docker run --rm --privileged -v "$PWD:/w" -v "$RUNNER_TEMP:$RUNNER_TEMP" -w /w ${{ inputs.image }} bash test/e2e/ci-container.sh ${{ inputs.agy_probe && 'agy' || inputs.probe_only && 'probe' || 'full' }} arch "$RUNNER_TEMP/e2e" 2>&1 | tee e2e.txt
+          docker run --rm --security-opt=no-new-privileges -v "$PWD:/w" -v "$RUNNER_TEMP:$RUNNER_TEMP" -w /w "$CONTAINER_IMAGE" bash test/e2e/ci-container.sh "$CONTAINER_MODE" arch "$RUNNER_TEMP/e2e" 2>&1 | tee e2e.txt
       - name: own the files
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/e2e" . 2>/dev/null || true; sudo chmod -R u+rX "$RUNNER_TEMP/e2e" 2>/dev/null || true
