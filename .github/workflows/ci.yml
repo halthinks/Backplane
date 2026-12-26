@@ -85,9 +85,11 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           z=0000000000000000000000000000000000000000
-          if [ -n "$BASE" ]; then range="$BASE..HEAD"
+          if [ -n "$BASE" ] && [ -n "$PR_HEAD" ]; then range="$BASE..$PR_HEAD"
+          elif [ -n "$BASE" ]; then range="$BASE..HEAD"
           elif [ -n "$BEFORE" ] && [ "$BEFORE" != "$z" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then range="$BEFORE..HEAD"
           else range="-n 1 HEAD"; fi
           scripts/check-author.sh $range
