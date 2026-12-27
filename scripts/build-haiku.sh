@@ -16,5 +16,5 @@ out=$(printf 'These commits make up a new build of Backplane:\n%s\n\nWrite one h
   timeout "$(( ${HAIKU_SECS:-90} * 3 ))" env ONESHOT_CLAUDE="$C" python3 -I "$here/claude-oneshot.py" --model "${HAIKU_MODEL:-claude-haiku-5-5}" --timeout "${HAIKU_SECS:-90}" 2>/dev/null) || exit 0
 # three non-empty lines, short; anything else is not a haiku
 out=$(printf '%s\n' "$out" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | tr -d '"\\')
-[ "$(printf '%s\n' "$out" | wc -l)" = 3 ] && [ "$(printf %s "$out" | wc -c)" -le 160 ] && printf '%s\n' "$out"
+[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 3 ] && [ "$(printf %s "$out" | wc -c | tr -d ' ')" -le 160 ] && printf '%s\n' "$out"
 exit 0

@@ -1059,7 +1059,7 @@ mod state_tests {
         let v=click("to",&sch);
         assert_eq!(v["nextTarget"],json!({"kind":"thread","id":"ta"}),"{v}");
         let dr=&v["session"]["drafts"];
-        assert_eq!((dr["@view:ta"].as_str(),dr["@view.file:ta"].as_str()),(Some("schematic"),Some(format!("{amp}/boards/main/main.kicad_sch").as_str())));
+        let amp_can=crate::plat::fs::canonicalize(&d.join("amp")).unwrap().to_string_lossy().to_string(); assert_eq!((dr["@view:ta"].as_str(),dr["@view.file:ta"].as_str()),(Some("schematic"),Some(format!("{amp_can}/boards/main/main.kicad_sch").as_str())));
         assert_eq!(v["session"]["open"]["project-closed:pa"],false,"its project unfolded");
         let w=sends(&v); assert!(w.iter().any(|c|c["m"]=="kicad.watch" && c["p"]["kind"]=="schematic"),"{w:?}"); assert!(!w.iter().any(|c|c["m"]=="file.open"),"never the system's app");
         // in the thread on show (a path from its folder): no move, the Board tab on the board
