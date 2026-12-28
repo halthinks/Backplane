@@ -12,8 +12,9 @@ C=${HAIKU_CLAUDE:-claude}; command -v "$C" >/dev/null 2>&1 || exit 0
 # on a Claude login that can take it (scripts/claude-oneshot.py: the default login, else the hub's named accounts): the default login out for the week
 # left every build from Nov 11 12:55 with no haiku
 here=$(cd "$(dirname "$0")" && pwd)
+run_timed() { if command -v timeout >/dev/null 2>&1; then timeout "$@"; else _s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$_s" "$@"; fi; }
 out=$(printf 'These commits make up a new build of Backplane:\n%s\n\nWrite one haiku (5-7-5, three lines) about what this build adds. Plain words, no title, no quotes, nothing else.\n' "$log" |
-  timeout "$(( ${HAIKU_SECS:-90} * 3 ))" env ONESHOT_CLAUDE="$C" python3 -I "$here/claude-oneshot.py" --model "${HAIKU_MODEL:-claude-haiku-5-5}" --timeout "${HAIKU_SECS:-90}" 2>/dev/null) || exit 0
+  run_timed "$(( ${HAIKU_SECS:-90} * 3 ))" env ONESHOT_CLAUDE="$C" python3 -I "$here/claude-oneshot.py" --model "${HAIKU_MODEL:-claude-haiku-5-5}" --timeout "${HAIKU_SECS:-90}" 2>/dev/null) || exit 0
 # three non-empty lines, short; anything else is not a haiku
 out=$(printf '%s\n' "$out" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | tr -d '"\\')
 [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 3 ] && [ "$(printf %s "$out" | wc -c | tr -d ' ')" -le 160 ] && printf '%s\n' "$out"
