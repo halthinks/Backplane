@@ -1025,7 +1025,7 @@ impl Accounts {
             let Ok(prog) = (self.resolve)("claude") else { return self.cancel(&aid, "failed", "cli_start") };
             let mut c = crate::proc::tokio_cmd(crate::proc::Kind::Agent, &prog);
             c.args(["auth", "login", "--claudeai"]);
-            let Ok(mut env) = self.environment(Some(&cand)) else { return self.cancel(&aid, "failed", "cli_start") }; env.push(("BROWSER".into(), "/bin/true".into())); // the CLI prints its own authorization link; no browser is opened here
+            let Ok(mut env) = self.environment(Some(&cand)) else { return self.cancel(&aid, "failed", "cli_start") }; env.push(("BROWSER".into(), if cfg!(target_os = "macos") { "/usr/bin/true" } else { "/bin/true" }.into())); // the CLI prints its own authorization link; no browser is opened here
             apply_env(&mut c, &env, true);
             c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
             let Ok(mut child) = spawn(&mut c).await else { return self.cancel(&aid, "failed", "cli_start") };
@@ -1097,7 +1097,7 @@ impl Accounts {
     async fn run_setup_token(self: &Arc<Self>, aid: &str, mut cand: Profile, mut cmds: mpsc::UnboundedReceiver<Cmd>, deadline: tokio::time::Instant) {
         let Ok(prog) = (self.resolve)("claude") else { return self.cancel(aid, "failed", "cli_start") };
         let Ok(mut env) = self.store_environment(&cand) else { return self.cancel(aid, "failed", "cli_start") };
-        env.push(("BROWSER".into(), "/bin/true".into()));
+        env.push(("BROWSER".into(), if cfg!(target_os = "macos") { "/usr/bin/true" } else { "/bin/true" }.into()));
         let (remove, set) = env_plan(std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()), &env, true);
         // wide, so neither its link nor its token is wrapped across lines
         let sp = crate::term::pty::Pty::spawn_as(crate::proc::Kind::Agent, &prog.to_string_lossy(), &["setup-token".to_string()], &self.root.to_string_lossy(), 2000, 50,

@@ -389,7 +389,7 @@ fn kicad_row(f: &Facts, pkg: Option<&crate::files::kicad::install::Package>) -> 
         // the update: the installed version (its path is in Settings, CAD), what the new one adds over it, from what it lacks
         Action::Offer if status == "ok" => {
             let have: Vec<&str> = i("kicad.caps").split(',').filter(|c| !c.is_empty()).collect();
-            let why = crate::files::kicad::install::update_reason(&have, i("kicad.version")).map_or(String::new(), |w| format!(" {w}"));
+            let to13 = pkg.is_some_and(|p| crate::files::kicad::kserve::bp_number(p.version) >= 13); let why = crate::files::kicad::install::update_reason_os(&have, i("kicad.version"), &f.os, to13).map_or(String::new(), |w| format!(" {w}"));
             let r = yourself(row("KiCad", &format!("Backplane KiCad{} is installed; Backplane KiCad{} is out.{why}", v(version), v(pkg.map_or("", |p| p.version))), vec![btn("Update KiCad", "ob-kicad-install", "", true)]));
             r
         }
@@ -864,8 +864,9 @@ mod tests {
         let k = x.rows.iter().find(|r| r["label"] == "KiCad").unwrap();
         assert!(!k["note"].as_str().unwrap().contains("Downloading"), "{k}"); assert_eq!(k["buttons"][0]["action"], "ob-kicad-install");
         // a kept download: continued
+        struct RmPart(std::path::PathBuf); impl Drop for RmPart { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
         let home = crate::plat::tmp::dir("ob-partial"); let part = crate::files::kicad::install::partial(&crate::files::kicad::install::parent(AsRef::<std::path::Path>::as_ref(&home)), &LINUX);
-        std::fs::create_dir_all(part.parent().unwrap()).unwrap(); std::fs::write(&part, vec![0u8; 3 << 20]).unwrap();
+        std::fs::create_dir_all(part.parent().unwrap()).unwrap(); let _rm_part = RmPart(part.clone()); std::fs::write(&part, vec![0u8; 3 << 20]).unwrap();
         i2["home"] = json!(AsRef::<std::path::Path>::as_ref(&home).to_string_lossy());
         let x = tools_with(&Facts::of(&s1, &i2), &s1, &sess(json!({})), pick("linux", "x86_64"));
         let k = x.rows.iter().find(|r| r["label"] == "KiCad").unwrap();

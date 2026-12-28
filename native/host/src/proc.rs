@@ -35,7 +35,7 @@ pub fn refusal_with(on: bool, kind: Kind, program: &str, agents_dir: Option<&str
     let no = || Some(copy::refusal(base));
     match kind {
         Kind::Net | Kind::Terminal | Kind::Browser | Kind::Shell | Kind::PersonTurn => no(), // PersonTurn: refused here; the global `refusal` lets it through in side-by-side mode
-        Kind::Agent => match agents_dir { Some(d) if !d.is_empty() && program.starts_with(&format!("{}/", d.trim_end_matches('/'))) => None, _ => no() },
+        Kind::Agent => match agents_dir { Some(d) if !d.is_empty() => { let raw = d.trim_end_matches('/'); let ok = program.starts_with(&format!("{raw}/")) || std::fs::canonicalize(raw).ok().is_some_and(|cd| program.starts_with(&format!("{}/", cd.to_string_lossy().trim_end_matches('/')))); if ok { None } else { no() } }, _ => no() },
         Kind::Local => if copy::refused_with(true, program, &[]) { no() } else { None },
     }
 }

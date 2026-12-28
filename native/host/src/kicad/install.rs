@@ -612,7 +612,8 @@ pub fn update_reason_os(have: &[&str], version: &str, os: &str, to13: bool) -> O
 }
 /// Info `kicad.update`: `{offer, from, to, reason, mb}` when `p` would update the installed Backplane runtime (`status` ok, `version` an
 /// older build of the same line); None otherwise (stock KiCad, none found, the current one). `caps`: the installed runtime's.
-pub fn update_offer(p: Option<&Package>, status: &str, version: &str, caps: &[String]) -> Option<serde_json::Value> { update_offer_os(p, status, version, caps, this_os()) }
+fn os_of_platform(plat: &str) -> &'static str { if plat.starts_with("darwin") { "macos" } else if plat.starts_with("windows") { "windows" } else { "linux" } }
+pub fn update_offer(p: Option<&Package>, status: &str, version: &str, caps: &[String]) -> Option<serde_json::Value> { let os = p.map_or_else(this_os, |pk| os_of_platform(pk.platform)); update_offer_os(p, status, version, caps, os) }
 /// `update_offer` on `os`: an older Backplane runtime, and also a stock KiCad where the pane cannot show stock (macOS, Windows) and the pin
 /// can: any refusal the pin would cure is offered as the update where the person works, never only a sentence in the pane.
 pub fn update_offer_os(p: Option<&Package>, status: &str, version: &str, caps: &[String], os: &str) -> Option<serde_json::Value> {
@@ -1015,7 +1016,7 @@ cp \"$f\" \"$out\"
         assert_eq!(s(update_reason(&["routing-plan"], "")).matches(". ").count(), 0, "one sentence");
     }
     #[test] fn the_update_offer_names_from_to_why_and_size_only_over_an_older_backplane_runtime() {
-        let p = Package { version: "10.99.0-bp.13", release: "backplane-kicad-v10.99.0-bp.13", size: 1_160_000_000, ..WINDOWS };
+        let p = Package { version: "10.99.0-bp.13", release: "backplane-kicad-v10.99.0-bp.13", size: 1_160_000_000, ..LINUX };
         let caps: Vec<String> = ["embed", "coedit", "drc-zone-guard", "no-load-migration"].iter().map(|c| c.to_string()).collect();
         let o = update_offer(Some(&p), "ok", "10.99.0-bp.10", &caps).expect("bp.10 is offered bp.13");
         assert_eq!((o["offer"].as_bool(), o["from"].as_str(), o["to"].as_str(), o["mb"].as_u64(), o["size"].as_str()), (Some(true), Some("10.99.0-bp.10"), Some(p.version), Some(1106), Some("about 1.1 GB")));
